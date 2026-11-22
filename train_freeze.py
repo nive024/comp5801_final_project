@@ -5,6 +5,7 @@ from benchmarl.experiment import Experiment, ExperimentConfig
 from benchmarl.models.mlp import MlpConfig
 
 from freeze import FreezeBalanceTask
+from pathlib import Path
 
 
 def main():
@@ -40,7 +41,7 @@ def main():
     experiment_config.sampling_device = "cpu"
     experiment_config.train_device = "cpu"
 
-    experiment_config.max_n_iters = 50
+    experiment_config.max_n_iters = 200
 
     experiment_config.on_policy_collected_frames_per_batch = 6000
     experiment_config.on_policy_n_envs_per_worker = 10
@@ -57,6 +58,8 @@ def main():
 
     experiment_config.checkpoint_interval = 6000
     experiment_config.checkpoint_at_end = True
+
+    experiment_config.save_folder = "evaluation_results/freeze"
 
     # Create experiment
     experiment = Experiment(

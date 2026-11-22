@@ -37,6 +37,12 @@ class FreezeBalanceScenario(BalanceScenario):
             device=device
         )
 
+        self.last_frozen_action_norm = torch.full(
+            (batch_dim,),
+            float("nan"),
+            device=device
+        )
+
         return world
 
     def reset_world_at(self, env_index=None):
@@ -57,6 +63,7 @@ class FreezeBalanceScenario(BalanceScenario):
         # Schedule new events only once per simulation step,
         # when processing the first agent.
         if agent is self.world.agents[0]:
+            self.last_frozen_action_norm.fill_(float("nan"))
 
             # Environments without an active freeze can start a new event
             available = self.freeze_steps_remaining == 0
@@ -108,11 +115,23 @@ class FreezeBalanceScenario(BalanceScenario):
         # Override the selected agent's control input with zero
         if agent.action.u is not None:
 
-            agent.action.u = torch.where(
+            overridden_action = torch.where(
                 freeze_mask.unsqueeze(-1), #add an extra dimension to freeze_mask to match the shape of agent.action.u
                 torch.zeros_like(agent.action.u), #where freeze_mask is True, set agent.action.u to zero
                 agent.action.u #otherwise keep original action value
             )
+
+            #Record action magnitude for frozen agents
+            action_norm = overridden_action.norm(dim=-1)
+
+            self.last_frozen_action_norm = torch.where(
+                freeze_mask,
+                action_norm,
+                self.last_frozen_action_norm
+            )
+
+            agent.action.u = overridden_action
+
 
         # Decrease the freeze duration after all agents
         # have had their actions processed for this step.
