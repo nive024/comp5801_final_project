@@ -1,5 +1,6 @@
 from pathlib import Path
-import random
+import pandas as pd
+import matplotlib.pyplot as plt
 
 from benchmarl.algorithms import MappoConfig
 from benchmarl.environments import VmasTask
@@ -8,51 +9,101 @@ from benchmarl.models.mlp import MlpConfig
 
 from freeze import FreezeBalanceTask
 
-#checkpoint locations
-BASELINE_CHECKPOINT = Path(
-    "evaluation_results/baseline/mappo_balance_mlp/checkpoints/checkpoint_1200000.pt"
-)
 
-FREEZE_CHECKPOINT = Path(
-    "evaluation_results/freeze/mappo_balance_mlp/checkpoints/checkpoint_1200000.pt"
-)
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
 
-#create evaluation environment
-def create_task(freeze_probability):
+from benchmarl.algorithms import MappoConfig
+from benchmarl.environments import VmasTask
+from benchmarl.experiment import Experiment, ExperimentConfig
+from benchmarl.models.mlp import MlpConfig
 
+from freeze import FreezeBalanceTask
+
+
+# Map each model to its folder and observation settings
+MODELS = {
+    "baseline": {
+        "folder": Path("evaluation_results/baseline"),
+        "label": "Baseline (Clean, No Teammate Obs)",
+        "use_teammate_obs": False,
+        "oracle_freeze_flag": False,
+    },
+    "freeze": {
+        "folder": Path("evaluation_results/freeze"),
+        "label": "Freeze-Trained (No Teammate Obs)",
+        "use_teammate_obs": False,
+        "oracle_freeze_flag": False,
+    },
+    "baseline_teammate_obs": {
+        "folder": Path("evaluation_results/baseline_teammate_obs"),
+        "label": "Clean + Anonymous Teammate Obs",
+        "use_teammate_obs": True,
+        "oracle_freeze_flag": False,
+    },
+    "freeze_teammate_obs": {
+        "folder": Path("evaluation_results/freeze_teammate_obs"),
+        "label": "Freeze-Trained + Anonymous Teammate Obs (Stage 4)",
+        "use_teammate_obs": True,
+        "oracle_freeze_flag": False,
+    },
+    "freeze_oracle_obs": {
+        "folder": Path("evaluation_results/freeze_oracle_obs"),
+        "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
+        "use_teammate_obs": True,
+        "oracle_freeze_flag": True,
+    },
+}
+
+CONDITIONS = {
+    "p_0.00": 0.00,
+    "p_0.05": 0.05,
+    "p_0.10": 0.10,
+    "p_0.20": 0.20,
+    "p_0.30": 0.30,
+}
+
+
+def find_checkpoint(base_folder: Path) -> Path:
+    matches = sorted(base_folder.rglob("checkpoint_2400000.pt"))
+    if not matches:
+        raise FileNotFoundError(f"No checkpoint_2400000.pt found under {base_folder}")
+    return matches[-1]
+
+
+def create_task(freeze_probability: float, use_teammate_obs: bool, oracle_freeze_flag: bool):
     original_task = VmasTask.BALANCE.get_from_yaml()
 
     task = FreezeBalanceTask(
         name="BALANCE",
-        config=original_task.config.copy()
+        config=original_task.config.copy(),
     )
 
     task.config["n_agents"] = 4
     task.config["freeze_probability"] = freeze_probability
     task.config["freeze_duration"] = 5
+    task.config["use_teammate_obs"] = use_teammate_obs
+    task.config["oracle_freeze_flag"] = oracle_freeze_flag
 
     return task
 
-# evaluate one checkpoint
-def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, condition_name):
-    print(f"Policy: {policy_name}")
-    print(f"Evaluation condition: {condition_name}")
-    print()
 
-    #create environment
-    task = create_task(freeze_probability)
+def evaluate_checkpoint(checkpoint: Path, policy_name: str, model_cfg: dict, freeze_probability: float, condition_name: str):
+    print(f"Evaluating: {policy_name} | {condition_name}")
 
-    #load MAPPO and model configs
+    task = create_task(
+        freeze_probability=freeze_probability,
+        use_teammate_obs=model_cfg["use_teammate_obs"],
+        oracle_freeze_flag=model_cfg["oracle_freeze_flag"],
+    )
+
     algorithm_config = MappoConfig.get_from_yaml()
-
     model_config = MlpConfig.get_from_yaml()
     critic_model_config = MlpConfig.get_from_yaml()
 
-    #create evaluation
     config = ExperimentConfig.get_from_yaml()
-
     config.share_policy_params = True
-
     config.sampling_device = "cpu"
     config.train_device = "cpu"
 
@@ -60,159 +111,93 @@ def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, condition_n
     config.on_policy_n_envs_per_worker = 10
     config.on_policy_minibatch_size = 400
     config.on_policy_n_minibatch_iters = 10
-
     config.max_n_iters = 20
 
-    #evaluation settings
     config.evaluation = True
     config.evaluation_episodes = 1000
     config.evaluation_interval = 6000
     config.evaluation_static = True
     config.evaluation_deterministic_actions = True
-
     config.render = False
 
-    #save evaluation logs separately
     config.loggers = ["csv"]
     config.create_json = True
 
-    
-    config.save_folder = str(
-        Path("evaluation_results") / "evaluation" /
-        f"{policy_name}_{condition_name}"
-    )
-    Path(f"evaluation_results/evaluation/{policy_name}_{condition_name}").mkdir(parents=True, exist_ok=True)
+    save_dir = (Path("evaluation_results") / "evaluation" / f"{policy_name}_{condition_name}").resolve()
+    save_dir.mkdir(parents=True, exist_ok=True)
+    config.save_folder = str(save_dir)
 
     config.checkpoint_interval = 0
     config.checkpoint_at_end = False
-
-    #load trained policy
     config.restore_file = str(checkpoint)
 
-    seed = random.randint(200, 500)
-
+    # Fixed seed ensures every policy faces the exact same initial spawns and freeze timings
     experiment = Experiment(
         task=task,
         algorithm_config=algorithm_config,
         model_config=model_config,
         critic_model_config=critic_model_config,
-        seed=seed,
-        config=config
+        seed=42,
+        config=config,
     )
 
-    #run evaluation
     experiment.evaluate()
-
-    print(f"Finished: {policy_name} / {condition_name}")
 
 
 def main():
-    checkpoints = {
-        "baseline": BASELINE_CHECKPOINT,
-        "freeze": FREEZE_CHECKPOINT
+    resolved_checkpoints = {
+        name: find_checkpoint(cfg["folder"]) for name, cfg in MODELS.items()
     }
 
-    conditions = {
-        "no_freezes": 0.0,
-        "with_freezes": 0.10
-    }
-
-    #make sure checkpoints exist
-    for name, checkpoint in checkpoints.items():
-        if not checkpoint.exists():
-            raise FileExistsError("directory not found")
-
-    #evaluate every policy under every condition
-    for policy_name, checkpoint in checkpoints.items():
-
-        for condition_name, probability in conditions.items():
-
+    for policy_name, checkpoint in resolved_checkpoints.items():
+        for condition_name, probability in CONDITIONS.items():
             evaluate_checkpoint(
                 checkpoint=checkpoint,
                 policy_name=policy_name,
+                model_cfg=MODELS[policy_name],
                 freeze_probability=probability,
-                condition_name=condition_name
+                condition_name=condition_name,
             )
 
 
 if __name__ == "__main__":
     main()
 
-
-    from pathlib import Path
-    import pandas as pd
-    import matplotlib.pyplot as plt
-
-    results = {
-        "Baseline - No Freezes": Path(
-            "evaluation_results/evaluation/baseline_no_freezes"
-        ),
-        "Baseline - With Freezes": Path(
-            "evaluation_results/evaluation/baseline_with_freezes"
-        ),
-        "Freeze-trained - No Freezes": Path(
-            "evaluation_results/evaluation/freeze_no_freezes"
-        ),
-        "Freeze-trained - With Freezes": Path(
-            "evaluation_results/evaluation/freeze_with_freezes"
-        ),
-    }
-
-    means = []
-    labels = []
-
-    for name, folder in results.items():
-
-        csv_files = list(
-            folder.rglob("eval_reward_episode_reward_mean.csv")
-        )
-
-        if not csv_files:
-            print(f"No CSV found for {name}")
-            continue
-
-        df = pd.read_csv(csv_files[0])
-
-        print(f"\n{name}")
-        print(df.tail())
-
-        # The second column contains the reward metric
-        reward = df.iloc[:, 1].mean()
-
-        means.append(reward)
-        labels.append(name)
+    probabilities = list(CONDITIONS.values())
+    condition_keys = list(CONDITIONS.keys())
 
     plt.figure(figsize=(10, 6))
 
-    plt.bar(labels, means)
+    for policy_name, cfg in MODELS.items():
+        means = []
+        for cond in condition_keys:
+            folder = Path(f"evaluation_results/evaluation/{policy_name}_{cond}")
+            csv_files = list(folder.rglob("eval_reward_episode_reward_mean.csv"))
 
+            if not csv_files:
+                print(f"No CSV found for {policy_name}_{cond}")
+                means.append(float("nan"))
+                continue
+
+            df = pd.read_csv(csv_files[0], header=None)
+            df = df.apply(pd.to_numeric, errors="coerce").dropna()
+
+            if df.empty:
+                means.append(float("nan"))
+                continue
+
+            reward = float(df.iloc[:, -1].to_numpy()[-1])
+            means.append(reward)
+            print(f"{policy_name} ({cond}): {reward:.3f}")
+
+        plt.plot(probabilities, means, marker="o", linewidth=2, label=cfg["label"])
+
+    plt.xlabel("Freeze Probability (p)")
     plt.ylabel("Mean Episode Reward")
-    plt.title("MAPPO Evaluation Comparison")
-
-    plt.xticks(rotation=20, ha="right")
-    plt.grid(axis="y", alpha=0.3)
-
+    plt.title("Stage 4 (400 Iters, lr=1e-4, k=5)")
+    plt.xticks(probabilities)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
     plt.tight_layout()
+    plt.savefig("evaluation_results/stage4_comparison.png", dpi=300)
     plt.show()
-
-
-    # import pandas as pd
-    # import matplotlib.pyplot as plt
-
-    ##  Load training results
-    # for folder in Path("evaluation_results/evaluation").rglob("eval_reward_episode_reward_mean.csv"):
-    #     df = pd.read_csv(folder, names=["Col 1", "Col 2"])
-
-    #     # Plot mean reward
-    #     print(df.keys())
-    #     plt.plot(df["Col 1"], df["Col 2"])
-
-    #     plt.xlabel("Training Iteration")
-    #     plt.ylabel("Mean Reward")
-    #     plt.title("MAPPO Training Performance")
-
-    #     plt.grid()
-    #     plt.show()
-
-
-

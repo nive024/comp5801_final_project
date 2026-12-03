@@ -24,7 +24,7 @@ def main():
 
     # Freeze event configuration
     task.config["freeze_probability"] = 0.10
-    task.config["freeze_duration"] = 5
+    task.config["freeze_duration"] = 8
 
     # Load MAPPO
     algorithm_config = MappoConfig.get_from_yaml()
@@ -41,7 +41,7 @@ def main():
     experiment_config.sampling_device = "cpu"
     experiment_config.train_device = "cpu"
 
-    experiment_config.max_n_iters = 200
+    experiment_config.max_n_iters = 400
 
     experiment_config.on_policy_collected_frames_per_batch = 6000
     experiment_config.on_policy_n_envs_per_worker = 10
