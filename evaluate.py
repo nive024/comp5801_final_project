@@ -1,10 +1,15 @@
 from pathlib import Path
 import random
 
+from networkx import config
+
 from benchmarl.algorithms import MappoConfig
 from benchmarl.environments import VmasTask
 from benchmarl.experiment import Experiment, ExperimentConfig
 from benchmarl.models.mlp import MlpConfig
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
 
 from freeze import FreezeBalanceTask
 
@@ -17,8 +22,12 @@ FREEZE_CHECKPOINT = Path(
     "evaluation_results/freeze/mappo_balance_mlp/checkpoints/checkpoint_1200000.pt"
 )
 
+#freeze evaluation conditions
+freeze_probabilities = [0.05, 0.10, 0.20, 0.30]
+freeze_durations = [15]
+
 #create evaluation environment
-def create_task(freeze_probability):
+def create_task(freeze_probability, freeze_duration):
 
     original_task = VmasTask.BALANCE.get_from_yaml()
 
@@ -29,18 +38,18 @@ def create_task(freeze_probability):
 
     task.config["n_agents"] = 4
     task.config["freeze_probability"] = freeze_probability
-    task.config["freeze_duration"] = 5
+    task.config["freeze_duration"] = freeze_duration
 
     return task
 
 # evaluate one checkpoint
-def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, condition_name):
+def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, freeze_duration,condition_name):
     print(f"Policy: {policy_name}")
     print(f"Evaluation condition: {condition_name}")
     print()
 
     #create environment
-    task = create_task(freeze_probability)
+    task = create_task(freeze_probability, freeze_duration)
 
     #load MAPPO and model configs
     algorithm_config = MappoConfig.get_from_yaml()
@@ -73,16 +82,20 @@ def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, condition_n
     config.render = False
 
     #save evaluation logs separately
+
     config.loggers = ["csv"]
     config.create_json = True
 
-    
-    config.save_folder = str(
-        Path("evaluation_results") / "evaluation" /
-        f"{policy_name}_{condition_name}"
+    output_folder = (
+        Path("evaluation_results")
+        / "evaluation"
+        / f"{policy_name}_{condition_name}"
     )
-    Path(f"evaluation_results/evaluation/{policy_name}_{condition_name}").mkdir(parents=True, exist_ok=True)
 
+    # Create all parent directories before BenchMARL initializes
+    output_folder.mkdir(parents=True, exist_ok=True)
+
+    config.save_folder = str(output_folder)
     config.checkpoint_interval = 0
     config.checkpoint_at_end = False
 
@@ -113,50 +126,71 @@ def main():
     }
 
     conditions = {
-        "no_freezes": 0.0,
-        "with_freezes": 0.10
+    "no_freezes": {
+        "probability": 0.0,
+        "duration": 0
+        }
     }
 
-    #make sure checkpoints exist
-    for name, checkpoint in checkpoints.items():
-        if not checkpoint.exists():
-            raise FileExistsError("directory not found")
+    for probability in freeze_probabilities:
+        for duration in freeze_durations:
 
-    #evaluate every policy under every condition
-    for policy_name, checkpoint in checkpoints.items():
+            p_label = f"{probability:.2f}".replace(".", "")
+            condition_name = f"freeze_p{p_label}_k{duration}"
 
-        for condition_name, probability in conditions.items():
+            conditions[condition_name] = {
+                "probability": probability,
+                "duration": duration
+            }
 
-            evaluate_checkpoint(
-                checkpoint=checkpoint,
-                policy_name=policy_name,
-                freeze_probability=probability,
-                condition_name=condition_name
+    # #make sure checkpoints exist
+    # for name, checkpoint in checkpoints.items():
+    #     if not checkpoint.exists():
+    #         raise FileExistsError("directory not found")
+
+    # #evaluate every policy under every condition
+    # for policy_name, checkpoint in checkpoints.items():
+    #     for condition_name, condition_values in conditions.items():
+
+    #         evaluate_checkpoint(
+    #             checkpoint=checkpoint,
+    #             policy_name=policy_name,
+    #             freeze_probability=condition_values["probability"],
+    #             freeze_duration=condition_values["duration"],
+    #             condition_name=condition_name
+    #         )
+
+    #plot the results
+    plot_results(conditions)
+
+def plot_results(conditions):
+    results = {}
+
+    for policy_name in ["baseline", "freeze"]:
+
+        for condition_name, condition_values in conditions.items():
+
+            # Create readable graph labels
+            if condition_name == "no_freezes":
+                label = f"{policy_name.title()} - No Freezes"
+
+            else:
+                probability = condition_values["probability"]
+                duration = condition_values["duration"]
+
+                label = (
+                    f"{policy_name.title()} - "
+                    f"Freeze (p={probability:.2f}, k={duration})"
+                )
+
+            # Match the actual folder names
+            folder = (
+                Path("evaluation_results")
+                / "evaluation"
+                / f"{policy_name}_{condition_name}"
             )
 
-
-if __name__ == "__main__":
-    main()
-
-
-    from pathlib import Path
-    import pandas as pd
-    import matplotlib.pyplot as plt
-
-    results = {
-        "Baseline - No Freezes": Path(
-            "evaluation_results/evaluation/baseline_no_freezes"
-        ),
-        "Baseline - With Freezes": Path(
-            "evaluation_results/evaluation/baseline_with_freezes"
-        ),
-        "Freeze-trained - No Freezes": Path(
-            "evaluation_results/evaluation/freeze_no_freezes"
-        ),
-        "Freeze-trained - With Freezes": Path(
-            "evaluation_results/evaluation/freeze_with_freezes"
-        ),
-    }
+            results[label] = folder
 
     means = []
     labels = []
@@ -168,33 +202,54 @@ if __name__ == "__main__":
         )
 
         if not csv_files:
-            print(f"No CSV found for {name}")
+            print(f"No CSV found for {name}: {folder}")
             continue
 
-        df = pd.read_csv(csv_files[0])
+        df = pd.read_csv(csv_files[0], header=None, names=["Iteration", "Mean Reward"])
 
-        print(f"\n{name}")
-        print(df.tail())
-
-        # The second column contains the reward metric
         reward = df.iloc[:, 1].mean()
 
         means.append(reward)
         labels.append(name)
 
-    plt.figure(figsize=(10, 6))
+        print(f"{name}: {reward}")
+
+    if not means:
+        print("No evaluation results found.")
+        return
+
+    # Plot
+    plt.figure(figsize=(12, 7))
 
     plt.bar(labels, means)
 
     plt.ylabel("Mean Episode Reward")
-    plt.title("MAPPO Evaluation Comparison")
+    plt.title(
+        "MAPPO Performance: Baseline vs. Freeze-Trained Policies"
+    )
 
-    plt.xticks(rotation=20, ha="right")
+    plt.xticks(rotation=35, ha="right")
     plt.grid(axis="y", alpha=0.3)
 
     plt.tight_layout()
-    plt.show()
 
+    # Save graph
+    graphs_folder = Path("evaluation_results") / "graphs"
+    graphs_folder.mkdir(parents=True, exist_ok=True)
+
+    graph_path = graphs_folder / "mappo_evaluation_comparison.png"
+
+    plt.savefig(graph_path, dpi=300, bbox_inches="tight")
+
+    print(f"Graph saved to: {graph_path}")
+
+    plt.show()
+    plt.close()
+    
+if __name__ == "__main__":
+    main()
+    
+    
 
     # import pandas as pd
     # import matplotlib.pyplot as plt
