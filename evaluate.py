@@ -1,37 +1,15 @@
+
+import sys
+print(sys.executable)
+
 from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
-
-from networkx import config
 
 from benchmarl.algorithms import MappoConfig
 from benchmarl.environments import VmasTask
 from benchmarl.experiment import Experiment, ExperimentConfig
 from benchmarl.models.mlp import MlpConfig
-from pathlib import Path
-import pandas as pd
-import matplotlib.pyplot as plt
-
-from freeze import FreezeBalanceTask
-
-
-from pathlib import Path
-import pandas as pd
-import matplotlib.pyplot as plt
-
-<<<<<<< HEAD
-#freeze evaluation conditions
-freeze_probabilities = [0.05, 0.10, 0.20, 0.30]
-freeze_durations = [15]
-
-#create evaluation environment
-def create_task(freeze_probability, freeze_duration):
-=======
-from benchmarl.algorithms import MappoConfig
-from benchmarl.environments import VmasTask
-from benchmarl.experiment import Experiment, ExperimentConfig
-from benchmarl.models.mlp import MlpConfig
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
 
 from freeze import FreezeBalanceTask
 
@@ -70,23 +48,45 @@ MODELS = {
     },
 }
 
+
+# Evaluation conditions
+FREEZE_PROBABILITIES = [0.00, 0.05, 0.10, 0.20, 0.30]
+FREEZE_DURATION = 15
+
 CONDITIONS = {
-    "p_0.00": 0.00,
-    "p_0.05": 0.05,
-    "p_0.10": 0.10,
-    "p_0.20": 0.20,
-    "p_0.30": 0.30,
+    "no_freezes": {
+        "probability": 0.00,
+        "duration": 0,
+    }
 }
+
+for probability in FREEZE_PROBABILITIES[1:]:
+    p_label = f"{probability:.2f}".replace(".", "")
+    condition_name = f"freeze_p{p_label}_k{FREEZE_DURATION}"
+
+    CONDITIONS[condition_name] = {
+        "probability": probability,
+        "duration": FREEZE_DURATION,
+    }
 
 
 def find_checkpoint(base_folder: Path) -> Path:
     matches = sorted(base_folder.rglob("checkpoint_2400000.pt"))
+
     if not matches:
-        raise FileNotFoundError(f"No checkpoint_2400000.pt found under {base_folder}")
+        raise FileNotFoundError(
+            f"No checkpoint_2400000.pt found under {base_folder}"
+        )
+
     return matches[-1]
 
 
-def create_task(freeze_probability: float, use_teammate_obs: bool, oracle_freeze_flag: bool):
+def create_task(
+    freeze_probability: float,
+    freeze_duration: int,
+    use_teammate_obs: bool,
+    oracle_freeze_flag: bool,
+):
     original_task = VmasTask.BALANCE.get_from_yaml()
 
     task = FreezeBalanceTask(
@@ -96,33 +96,26 @@ def create_task(freeze_probability: float, use_teammate_obs: bool, oracle_freeze
 
     task.config["n_agents"] = 4
     task.config["freeze_probability"] = freeze_probability
-<<<<<<< HEAD
     task.config["freeze_duration"] = freeze_duration
-
-    return task
-
-# evaluate one checkpoint
-def evaluate_checkpoint(checkpoint, policy_name, freeze_probability, freeze_duration,condition_name):
-    print(f"Policy: {policy_name}")
-    print(f"Evaluation condition: {condition_name}")
-    print()
-
-    #create environment
-    task = create_task(freeze_probability, freeze_duration)
-=======
-    task.config["freeze_duration"] = 5
     task.config["use_teammate_obs"] = use_teammate_obs
     task.config["oracle_freeze_flag"] = oracle_freeze_flag
 
     return task
 
 
-def evaluate_checkpoint(checkpoint: Path, policy_name: str, model_cfg: dict, freeze_probability: float, condition_name: str):
+def evaluate_checkpoint(
+    checkpoint: Path,
+    policy_name: str,
+    model_cfg: dict,
+    freeze_probability: float,
+    freeze_duration: int,
+    condition_name: str,
+):
     print(f"Evaluating: {policy_name} | {condition_name}")
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
 
     task = create_task(
         freeze_probability=freeze_probability,
+        freeze_duration=freeze_duration,
         use_teammate_obs=model_cfg["use_teammate_obs"],
         oracle_freeze_flag=model_cfg["oracle_freeze_flag"],
     )
@@ -149,35 +142,23 @@ def evaluate_checkpoint(checkpoint: Path, policy_name: str, model_cfg: dict, fre
     config.evaluation_deterministic_actions = True
     config.render = False
 
-<<<<<<< HEAD
-    #save evaluation logs separately
-
     config.loggers = ["csv"]
     config.create_json = True
 
-    output_folder = (
+    save_dir = (
         Path("evaluation_results")
         / "evaluation"
         / f"{policy_name}_{condition_name}"
-    )
-=======
-    config.loggers = ["csv"]
-    config.create_json = True
+    ).resolve()
 
-    save_dir = (Path("evaluation_results") / "evaluation" / f"{policy_name}_{condition_name}").resolve()
     save_dir.mkdir(parents=True, exist_ok=True)
     config.save_folder = str(save_dir)
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
 
-    # Create all parent directories before BenchMARL initializes
-    output_folder.mkdir(parents=True, exist_ok=True)
-
-    config.save_folder = str(output_folder)
     config.checkpoint_interval = 0
     config.checkpoint_at_end = False
     config.restore_file = str(checkpoint)
 
-    # Fixed seed ensures every policy faces the exact same initial spawns and freeze timings
+    # Fixed seed for comparable evaluation conditions
     experiment = Experiment(
         task=task,
         algorithm_config=algorithm_config,
@@ -187,129 +168,38 @@ def evaluate_checkpoint(checkpoint: Path, policy_name: str, model_cfg: dict, fre
         config=config,
     )
 
-    experiment.evaluate()
+    try:
+        experiment.evaluate()
+    finally:
+        experiment.close()
+
+    print(f"Finished: {policy_name} / {condition_name}")
 
 
-def main():
-<<<<<<< HEAD
-    checkpoints = {
-        "baseline": BASELINE_CHECKPOINT,
-        "freeze": FREEZE_CHECKPOINT
-    }
+def plot_results():
+    probabilities = [
+        values["probability"] for values in CONDITIONS.values()
+    ]
 
-    conditions = {
-    "no_freezes": {
-        "probability": 0.0,
-        "duration": 0
-        }
-    }
+    plt.figure(figsize=(12, 7))
 
-    for probability in freeze_probabilities:
-        for duration in freeze_durations:
+    for policy_name, model_cfg in MODELS.items():
+        means = []
 
-            p_label = f"{probability:.2f}".replace(".", "")
-            condition_name = f"freeze_p{p_label}_k{duration}"
+        for condition_name, condition_values in CONDITIONS.items():
 
-            conditions[condition_name] = {
-                "probability": probability,
-                "duration": duration
-            }
-
-    # #make sure checkpoints exist
-    # for name, checkpoint in checkpoints.items():
-    #     if not checkpoint.exists():
-    #         raise FileExistsError("directory not found")
-=======
-    resolved_checkpoints = {
-        name: find_checkpoint(cfg["folder"]) for name, cfg in MODELS.items()
-    }
-
-    for policy_name, checkpoint in resolved_checkpoints.items():
-        for condition_name, probability in CONDITIONS.items():
-            evaluate_checkpoint(
-                checkpoint=checkpoint,
-                policy_name=policy_name,
-                model_cfg=MODELS[policy_name],
-                freeze_probability=probability,
-                condition_name=condition_name,
-            )
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
-
-    # #evaluate every policy under every condition
-    # for policy_name, checkpoint in checkpoints.items():
-    #     for condition_name, condition_values in conditions.items():
-
-    #         evaluate_checkpoint(
-    #             checkpoint=checkpoint,
-    #             policy_name=policy_name,
-    #             freeze_probability=condition_values["probability"],
-    #             freeze_duration=condition_values["duration"],
-    #             condition_name=condition_name
-    #         )
-
-<<<<<<< HEAD
-    #plot the results
-    plot_results(conditions)
-
-def plot_results(conditions):
-    results = {}
-
-    for policy_name in ["baseline", "freeze"]:
-
-        for condition_name, condition_values in conditions.items():
-
-            # Create readable graph labels
-            if condition_name == "no_freezes":
-                label = f"{policy_name.title()} - No Freezes"
-
-            else:
-                probability = condition_values["probability"]
-                duration = condition_values["duration"]
-
-                label = (
-                    f"{policy_name.title()} - "
-                    f"Freeze (p={probability:.2f}, k={duration})"
-                )
-
-            # Match the actual folder names
             folder = (
                 Path("evaluation_results")
                 / "evaluation"
                 / f"{policy_name}_{condition_name}"
             )
 
-            results[label] = folder
-
-    means = []
-    labels = []
-
-    for name, folder in results.items():
-
-        csv_files = list(
-            folder.rglob("eval_reward_episode_reward_mean.csv")
-        )
-
-        if not csv_files:
-            print(f"No CSV found for {name}: {folder}")
-            continue
-
-        df = pd.read_csv(csv_files[0], header=None, names=["Iteration", "Mean Reward"])
-
-        reward = df.iloc[:, 1].mean()
-=======
-    probabilities = list(CONDITIONS.values())
-    condition_keys = list(CONDITIONS.keys())
-
-    plt.figure(figsize=(10, 6))
-
-    for policy_name, cfg in MODELS.items():
-        means = []
-        for cond in condition_keys:
-            folder = Path(f"evaluation_results/evaluation/{policy_name}_{cond}")
-            csv_files = list(folder.rglob("eval_reward_episode_reward_mean.csv"))
+            csv_files = list(
+                folder.rglob("eval_reward_episode_reward_mean.csv")
+            )
 
             if not csv_files:
-                print(f"No CSV found for {policy_name}_{cond}")
+                print(f"No CSV found for {policy_name}_{condition_name}")
                 means.append(float("nan"))
                 continue
 
@@ -319,83 +209,67 @@ def plot_results(conditions):
             if df.empty:
                 means.append(float("nan"))
                 continue
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
 
-            reward = float(df.iloc[:, -1].to_numpy()[-1])
+            # Average the recorded evaluation rewards
+            reward = float(df.iloc[:, -1].mean())
             means.append(reward)
-            print(f"{policy_name} ({cond}): {reward:.3f}")
 
-<<<<<<< HEAD
-        print(f"{name}: {reward}")
+            print(
+                f"{policy_name} ({condition_name}): {reward:.3f}"
+            )
 
-    if not means:
-        print("No evaluation results found.")
-        return
-
-    # Plot
-    plt.figure(figsize=(12, 7))
-
-    plt.bar(labels, means)
-=======
-        plt.plot(probabilities, means, marker="o", linewidth=2, label=cfg["label"])
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
+        plt.plot(
+            probabilities,
+            means,
+            marker="o",
+            linewidth=2,
+            label=model_cfg["label"],
+        )
 
     plt.xlabel("Freeze Probability (p)")
     plt.ylabel("Mean Episode Reward")
-<<<<<<< HEAD
     plt.title(
-        "MAPPO Performance: Baseline vs. Freeze-Trained Policies"
+        f"MAPPO Performance Under Different Freeze Probabilities (k={FREEZE_DURATION})"
     )
-
-    plt.xticks(rotation=35, ha="right")
-    plt.grid(axis="y", alpha=0.3)
-
+    plt.xticks(probabilities)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
     plt.tight_layout()
 
-    # Save graph
     graphs_folder = Path("evaluation_results") / "graphs"
     graphs_folder.mkdir(parents=True, exist_ok=True)
 
     graph_path = graphs_folder / "mappo_evaluation_comparison.png"
 
     plt.savefig(graph_path, dpi=300, bbox_inches="tight")
-
     print(f"Graph saved to: {graph_path}")
 
     plt.show()
     plt.close()
-    
+
+
+def main():
+    resolved_checkpoints = {
+        name: find_checkpoint(cfg["folder"])
+        for name, cfg in MODELS.items()
+    }
+
+    # Evaluate every model under every freeze condition
+    for policy_name, checkpoint in resolved_checkpoints.items():
+        for condition_name, condition_values in CONDITIONS.items():
+
+            evaluate_checkpoint(
+                checkpoint=checkpoint,
+                policy_name=policy_name,
+                model_cfg=MODELS[policy_name],
+                freeze_probability=condition_values["probability"],
+                freeze_duration=condition_values["duration"],
+                condition_name=condition_name,
+            )
+
+    # Plot after all evaluations are complete
+    plot_results()
+
+
 if __name__ == "__main__":
     main()
-    
-    
-
-    # import pandas as pd
-    # import matplotlib.pyplot as plt
-
-    ##  Load training results
-    # for folder in Path("evaluation_results/evaluation").rglob("eval_reward_episode_reward_mean.csv"):
-    #     df = pd.read_csv(folder, names=["Col 1", "Col 2"])
-
-    #     # Plot mean reward
-    #     print(df.keys())
-    #     plt.plot(df["Col 1"], df["Col 2"])
-
-    #     plt.xlabel("Training Iteration")
-    #     plt.ylabel("Mean Reward")
-    #     plt.title("MAPPO Training Performance")
-
-    #     plt.grid()
-    #     plt.show()
-
-
-
-=======
-    plt.title("Stage 4 (400 Iters, lr=1e-4, k=5)")
-    plt.xticks(probabilities)
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig("evaluation_results/stage4_comparison.png", dpi=300)
-    plt.show()
->>>>>>> 038ee3c0e1b8ef19b36dc0c31731fb92eed77bf9
