@@ -1,10 +1,8 @@
 
-import sys
-print(sys.executable)
 
 from pathlib import Path
 import pandas as pd
-import matplotlib.pyplot as plt
+
 
 from benchmarl.algorithms import MappoConfig
 from benchmarl.environments import VmasTask
@@ -16,42 +14,42 @@ from freeze import FreezeBalanceTask
 
 # Map each model to its folder and observation settings
 MODELS = {
-    "baseline": {
-        "folder": Path("evaluation_results/baseline"),
-        "label": "Baseline (Clean, No Teammate Obs)",
-        "use_teammate_obs": False,
-        "oracle_freeze_flag": False,
-    },
-    "freeze": {
+    # "baseline": {
+    #     "folder": Path("evaluation_results/baseline"),
+    #     "label": "Baseline (Clean, No Teammate Obs)",
+    #     "use_teammate_obs": False,
+    #     "oracle_freeze_flag": False,
+    # },
+    "new_freeze": {
         "folder": Path("evaluation_results/freeze"),
         "label": "Freeze-Trained (No Teammate Obs)",
         "use_teammate_obs": False,
         "oracle_freeze_flag": False,
-    },
-    "baseline_teammate_obs": {
-        "folder": Path("evaluation_results/baseline_teammate_obs"),
-        "label": "Clean + Anonymous Teammate Obs",
-        "use_teammate_obs": True,
-        "oracle_freeze_flag": False,
-    },
-    "freeze_teammate_obs": {
-        "folder": Path("evaluation_results/freeze_teammate_obs"),
-        "label": "Freeze-Trained + Anonymous Teammate Obs (Stage 4)",
-        "use_teammate_obs": True,
-        "oracle_freeze_flag": False,
-    },
-    "freeze_oracle_obs": {
-        "folder": Path("evaluation_results/freeze_oracle_obs"),
-        "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
-        "use_teammate_obs": True,
-        "oracle_freeze_flag": True,
-    },
+    }
+    # "baseline_teammate_obs": {
+    #     "folder": Path("evaluation_results/baseline_teammate_obs"),
+    #     "label": "Clean + Anonymous Teammate Obs",
+    #     "use_teammate_obs": True,
+    #     "oracle_freeze_flag": False,
+    # },
+    # "freeze_teammate_obs": {
+    #     "folder": Path("evaluation_results/freeze_teammate_obs"),
+    #     "label": "Freeze-Trained + Anonymous Teammate Obs (Stage 4)",
+    #     "use_teammate_obs": True,
+    #     "oracle_freeze_flag": False,
+    # },
+    # "freeze_oracle_obs": {
+    #     "folder": Path("evaluation_results/freeze_oracle_obs"),
+    #     "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
+    #     "use_teammate_obs": True,
+    #     "oracle_freeze_flag": True,
+    # },
 }
 
 
 # Evaluation conditions
-FREEZE_PROBABILITIES = [0.00, 0.05, 0.10, 0.20, 0.30]
-FREEZE_DURATION = 15
+FREEZE_PROBABILITIES = [0.05, 0.10, 0.20, 0.30]
+FREEZE_DURATIONS = [5,10,15]
 
 CONDITIONS = {
     "no_freezes": {
@@ -60,22 +58,23 @@ CONDITIONS = {
     }
 }
 
-for probability in FREEZE_PROBABILITIES[1:]:
-    p_label = f"{probability:.2f}".replace(".", "")
-    condition_name = f"freeze_p{p_label}_k{FREEZE_DURATION}"
+for probability in FREEZE_PROBABILITIES:
+    for duration in FREEZE_DURATIONS:
+        p_label = f"{probability:.2f}".replace(".", "")
+        condition_name = f"freeze_p{p_label}_k{duration}"
 
-    CONDITIONS[condition_name] = {
-        "probability": probability,
-        "duration": FREEZE_DURATION,
-    }
+        CONDITIONS[condition_name] = {
+            "probability": probability,
+            "duration": duration,
+        }
 
 
 def find_checkpoint(base_folder: Path) -> Path:
-    matches = sorted(base_folder.rglob("checkpoint_2400000.pt"))
+    matches = sorted(base_folder.rglob("checkpoint_120000.pt"))
 
     if not matches:
         raise FileNotFoundError(
-            f"No checkpoint_2400000.pt found under {base_folder}"
+            f"No checkpoint_120000.pt found under {base_folder}"
         )
 
     return matches[-1]
@@ -86,6 +85,8 @@ def create_task(
     freeze_duration: int,
     use_teammate_obs: bool,
     oracle_freeze_flag: bool,
+    recovery_metrics_path: Path,  
+
 ):
     original_task = VmasTask.BALANCE.get_from_yaml()
 
@@ -99,7 +100,7 @@ def create_task(
     task.config["freeze_duration"] = freeze_duration
     task.config["use_teammate_obs"] = use_teammate_obs
     task.config["oracle_freeze_flag"] = oracle_freeze_flag
-
+    task.config["recovery_metrics_path"] = str(recovery_metrics_path)
     return task
 
 
@@ -113,11 +114,27 @@ def evaluate_checkpoint(
 ):
     print(f"Evaluating: {policy_name} | {condition_name}")
 
+    
+    save_dir = (
+        Path("evaluation_results")
+        / "evaluation"
+        / f"{policy_name}_{condition_name}"
+    ).resolve()
+
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    recovery_csv = save_dir / "recovery_metrics.csv"
+
+    # Remove an old CSV so results from previous evaluations aren't mixed in.
+    if recovery_csv.exists():
+        recovery_csv.unlink()
+
     task = create_task(
         freeze_probability=freeze_probability,
         freeze_duration=freeze_duration,
         use_teammate_obs=model_cfg["use_teammate_obs"],
         oracle_freeze_flag=model_cfg["oracle_freeze_flag"],
+        recovery_metrics_path=recovery_csv,
     )
 
     algorithm_config = MappoConfig.get_from_yaml()
@@ -145,13 +162,7 @@ def evaluate_checkpoint(
     config.loggers = ["csv"]
     config.create_json = True
 
-    save_dir = (
-        Path("evaluation_results")
-        / "evaluation"
-        / f"{policy_name}_{condition_name}"
-    ).resolve()
 
-    save_dir.mkdir(parents=True, exist_ok=True)
     config.save_folder = str(save_dir)
 
     config.checkpoint_interval = 0
@@ -176,77 +187,6 @@ def evaluate_checkpoint(
     print(f"Finished: {policy_name} / {condition_name}")
 
 
-def plot_results():
-    probabilities = [
-        values["probability"] for values in CONDITIONS.values()
-    ]
-
-    plt.figure(figsize=(12, 7))
-
-    for policy_name, model_cfg in MODELS.items():
-        means = []
-
-        for condition_name, condition_values in CONDITIONS.items():
-
-            folder = (
-                Path("evaluation_results")
-                / "evaluation"
-                / f"{policy_name}_{condition_name}"
-            )
-
-            csv_files = list(
-                folder.rglob("eval_reward_episode_reward_mean.csv")
-            )
-
-            if not csv_files:
-                print(f"No CSV found for {policy_name}_{condition_name}")
-                means.append(float("nan"))
-                continue
-
-            df = pd.read_csv(csv_files[0], header=None)
-            df = df.apply(pd.to_numeric, errors="coerce").dropna()
-
-            if df.empty:
-                means.append(float("nan"))
-                continue
-
-            # Average the recorded evaluation rewards
-            reward = float(df.iloc[:, -1].mean())
-            means.append(reward)
-
-            print(
-                f"{policy_name} ({condition_name}): {reward:.3f}"
-            )
-
-        plt.plot(
-            probabilities,
-            means,
-            marker="o",
-            linewidth=2,
-            label=model_cfg["label"],
-        )
-
-    plt.xlabel("Freeze Probability (p)")
-    plt.ylabel("Mean Episode Reward")
-    plt.title(
-        f"MAPPO Performance Under Different Freeze Probabilities (k={FREEZE_DURATION})"
-    )
-    plt.xticks(probabilities)
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-
-    graphs_folder = Path("evaluation_results") / "graphs"
-    graphs_folder.mkdir(parents=True, exist_ok=True)
-
-    graph_path = graphs_folder / "mappo_evaluation_comparison.png"
-
-    plt.savefig(graph_path, dpi=300, bbox_inches="tight")
-    print(f"Graph saved to: {graph_path}")
-
-    plt.show()
-    plt.close()
-
 
 def main():
     resolved_checkpoints = {
@@ -268,7 +208,7 @@ def main():
             )
 
     # Plot after all evaluations are complete
-    plot_results()
+    #plot_results()
 
 
 if __name__ == "__main__":
