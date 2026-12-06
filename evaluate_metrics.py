@@ -47,7 +47,7 @@ MODELS = {
 PROBABILITIES = [0.00, 0.05, 0.10, 0.20, 0.30]
 FREEZE_DURATION = 8
 NUM_EVAL_EPISODES = 1000
-BATCH_ENVS = 100  
+BATCH_ENVS = 100
 
 
 def find_checkpoint(base_folder: Path) -> Path:
@@ -65,6 +65,7 @@ def load_policy_and_env(checkpoint: Path, model_cfg: dict, freeze_prob: float):
     task.config["freeze_duration"] = FREEZE_DURATION
     task.config["use_teammate_obs"] = model_cfg["use_teammate_obs"]
     task.config["oracle_freeze_flag"] = model_cfg["oracle_freeze_flag"]
+    task.config["package_mass"] = 1
 
     config = ExperimentConfig.get_from_yaml()
     config.share_policy_params = True
@@ -96,7 +97,7 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
         base_env = base_env.base_env
 
     scenario = base_env._env.scenario
-    max_steps = getattr(base_env._env, "max_steps", 100)
+    max_steps = getattr(base_env._env, "max_steps", 200)
 
     rewards, tilts, spacings, recoveries, successes, drops, completion_times = (
         [], [], [], [], [], [], []
@@ -126,20 +127,28 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
             step_done = raw_done.reshape(batch_size, -1).any(dim=-1)
 
             newly_done = step_done & (~done_mask)
-            comp_step = torch.where(newly_done, torch.tensor(float(step + 1)), comp_step)
+            comp_step = torch.where(
+                newly_done,
+                torch.tensor(float(step + 1)),
+                comp_step,
+            )
             done_mask = done_mask | step_done
 
             td = td["next"]
             if done_mask.all():
                 break
 
-        # Read end-of-episode metrics directly from FreezeBalanceScenario tensors
+        # Read end-of-episode metrics from the scenario's current/snapshot buffers.
         use_last = scenario.ep_steps == 0
         steps_raw = torch.where(use_last, scenario.last_ep_steps, scenario.ep_steps)
         tilt_raw = torch.where(use_last, scenario.last_ep_tilt_sum, scenario.ep_tilt_sum)
         spacing_raw = torch.where(use_last, scenario.last_ep_spacing_sum, scenario.ep_spacing_sum)
-        rec_sum_raw = torch.where(use_last, scenario.last_recovery_times_sum, scenario.recovery_times_sum)
-        rec_cnt_raw = torch.where(use_last, scenario.last_recovery_events_count, scenario.recovery_events_count)
+        rec_sum_raw = torch.where(
+            use_last, scenario.last_recovery_times_sum, scenario.recovery_times_sum
+        )
+        rec_cnt_raw = torch.where(
+            use_last, scenario.last_recovery_events_count, scenario.recovery_events_count
+        )
         succ_raw = torch.where(use_last, scenario.last_ep_succeeded, scenario.ep_succeeded)
         drop_raw = torch.where(use_last, scenario.last_ep_dropped, scenario.ep_dropped)
 
@@ -151,7 +160,7 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
         mean_ep_rec = torch.where(
             valid_rec,
             rec_sum_raw / torch.clamp(rec_cnt_raw.float(), min=1.0),
-            torch.tensor(float("nan")),
+            torch.full_like(rec_sum_raw, float("nan")),
         )
 
         rewards.extend(ep_reward.tolist())
@@ -168,7 +177,8 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
         "success_rate": float(pd.Series(successes).mean() * 100.0),
         "drop_rate": float(pd.Series(drops).mean() * 100.0),
         "mean_balance_error_rad": float(pd.Series(tilts).mean()),
-        "mean_recovery_steps": float(rec_series.mean()) if not rec_series.empty else 0.0,
+        # NaN means no recovery event was observed (e.g. p=0), not 0-step recovery.
+        "mean_recovery_steps": float(rec_series.mean()) if not rec_series.empty else float("nan"),
         "mean_robot_spacing": float(pd.Series(spacings).mean()),
         "mean_completion_steps": float(pd.Series(completion_times).mean()),
     }
@@ -191,16 +201,16 @@ def main():
 
     df = pd.DataFrame(rows)
     out_csv = Path("evaluation_results/detailed_metrics_k8.csv")
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_csv, index=False)
     print(f"\nSaved all metrics to {out_csv}")
     print(df.to_string(index=False))
 
-    # Plot a 2x2 summary figure of the key metrics
     fig, axes = plt.subplots(2, 2, figsize=(13, 9))
     plot_specs = [
         ("mean_reward", "Mean Episode Reward", axes[0, 0]),
-        ("drop_rate", "Package Drop Rate (%)", axes[0, 1]),
-        ("mean_balance_error_rad", "Mean Balance Error |theta| (rad)", axes[1, 0]),
+        ("drop_rate", "Package/Line Drop Rate (%)", axes[0, 1]),
+        ("mean_balance_error_rad", "Mean Beam Tilt |theta| (rad)", axes[1, 0]),
         ("mean_recovery_steps", "Mean Recovery Time (Steps)", axes[1, 1]),
     ]
 
