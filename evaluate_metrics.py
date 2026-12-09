@@ -45,9 +45,18 @@ MODELS = {
 }
 
 PROBABILITIES = [0.00, 0.05, 0.10, 0.20, 0.30]
-FREEZE_DURATION = 8
+FREEZE_DURATIONS = [5, 10, 15]
 NUM_EVAL_EPISODES = 1000
 BATCH_ENVS = 100
+
+METRIC_PLOTS = [
+    ("success_rate", "Success Rate (%)", "Success Rate Comparison", "success_rate_comparison_k5_10_15.png"),
+    ("drop_rate", "Package/Line Drop Rate (%)", "Drop Rate Comparison", "drop_rate_comparison_k5_10_15.png"),
+    ("mean_balance_error_rad", "Mean Beam Tilt |theta| (rad)", "Mean Balance Error Comparison", "balance_error_comparison_k5_10_15.png"),
+    ("mean_recovery_steps", "Mean Recovery Time (Steps)", "Mean Recovery Time Comparison", "recovery_time_comparison_k5_10_15.png"),
+    ("mean_robot_spacing", "Mean Robot Spacing", "Mean Robot Spacing Comparison", "robot_spacing_comparison_k5_10_15.png"),
+    ("mean_completion_steps", "Mean Completion Time (Steps)", "Mean Completion Time Comparison", "completion_time_comparison_k5_10_15.png"),
+]
 
 
 def find_checkpoint(base_folder: Path) -> Path:
@@ -57,12 +66,14 @@ def find_checkpoint(base_folder: Path) -> Path:
     return matches[-1]
 
 
-def load_policy_and_env(checkpoint: Path, model_cfg: dict, freeze_prob: float):
+def load_policy_and_env(
+    checkpoint: Path, model_cfg: dict, freeze_prob: float, freeze_duration: int
+):
     original_task = VmasTask.BALANCE.get_from_yaml()
     task = FreezeBalanceTask(name="BALANCE", config=original_task.config.copy())
     task.config["n_agents"] = 4
     task.config["freeze_probability"] = freeze_prob
-    task.config["freeze_duration"] = FREEZE_DURATION
+    task.config["freeze_duration"] = freeze_duration
     task.config["use_teammate_obs"] = model_cfg["use_teammate_obs"]
     task.config["oracle_freeze_flag"] = model_cfg["oracle_freeze_flag"]
     task.config["package_mass"] = 1
@@ -123,7 +134,11 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
             step_rew = raw_rew.reshape(batch_size, -1).mean(dim=-1)
             ep_reward += torch.where(~done_mask, step_rew, torch.zeros_like(step_rew))
 
-            raw_done = td["next", "done"] if "done" in td["next"].keys() else td["next", "agents", "done"]
+            raw_done = (
+                td["next", "done"]
+                if "done" in td["next"].keys()
+                else td["next", "agents", "done"]
+            )
             step_done = raw_done.reshape(batch_size, -1).any(dim=-1)
 
             newly_done = step_done & (~done_mask)
@@ -142,7 +157,9 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
         use_last = scenario.ep_steps == 0
         steps_raw = torch.where(use_last, scenario.last_ep_steps, scenario.ep_steps)
         tilt_raw = torch.where(use_last, scenario.last_ep_tilt_sum, scenario.ep_tilt_sum)
-        spacing_raw = torch.where(use_last, scenario.last_ep_spacing_sum, scenario.ep_spacing_sum)
+        spacing_raw = torch.where(
+            use_last, scenario.last_ep_spacing_sum, scenario.ep_spacing_sum
+        )
         rec_sum_raw = torch.where(
             use_last, scenario.last_recovery_times_sum, scenario.recovery_times_sum
         )
@@ -184,50 +201,94 @@ def evaluate_all_metrics(policy, env, num_episodes=1000):
     }
 
 
+def plot_metric_1x3(
+    df: pd.DataFrame,
+    metric_col: str,
+    ylabel: str,
+    title: str,
+    out_path: Path,
+):
+    plot_probs = [p for p in PROBABILITIES if p > 0]
+    fig, axes = plt.subplots(
+        1, len(FREEZE_DURATIONS), figsize=(16, 5.5), sharey=True
+    )
+
+    for idx, k in enumerate(FREEZE_DURATIONS):
+        ax = axes[idx]
+        sub_k = df[(df["k"] == k) & (df["p"].isin(plot_probs))]
+
+        for model_key, cfg in MODELS.items():
+            sub_m = sub_k[sub_k["model"] == model_key].sort_values("p")
+            ax.plot(
+                sub_m["p"],
+                sub_m[metric_col],
+                marker="o",
+                markersize=5,
+                linewidth=1.8,
+                label=cfg["label"],
+            )
+
+        ax.set_title(f"Freeze Duration k = {k}", fontsize=11)
+        ax.set_xlabel("Freeze Probability (p)", fontsize=10)
+        ax.set_xticks(plot_probs)
+        ax.grid(True, alpha=0.3)
+
+    axes[0].set_ylabel(ylabel, fontsize=10)
+
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        bbox_to_anchor=(0.5, -0.02),
+        ncol=2,
+        frameon=True,
+        fontsize=9,
+    )
+
+    fig.suptitle(
+        title,
+        fontsize=18,
+        fontweight="bold",
+        x=0.06,
+        ha="left",
+        y=0.98,
+    )
+
+    plt.tight_layout(rect=[0.04, 0.14, 0.99, 0.90])
+    plt.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main():
     rows = []
-    for model_key, cfg in MODELS.items():
-        ckpt = find_checkpoint(cfg["folder"])
-        for p in PROBABILITIES:
-            print(f"Evaluating {model_key} at p={p:.2f} (k={FREEZE_DURATION})...")
-            policy, env = load_policy_and_env(ckpt, cfg, p)
-            metrics = evaluate_all_metrics(policy, env, NUM_EVAL_EPISODES)
-            metrics["model"] = model_key
-            metrics["label"] = cfg["label"]
-            metrics["p"] = p
-            metrics["frozen_fraction"] = (p * FREEZE_DURATION) / (1.0 + p * FREEZE_DURATION)
-            rows.append(metrics)
-            env.close()
+    for k in FREEZE_DURATIONS:
+        for model_key, cfg in MODELS.items():
+            ckpt = find_checkpoint(cfg["folder"])
+            for p in PROBABILITIES:
+                print(f"Evaluating {model_key} at k={k}, p={p:.2f}...")
+                policy, env = load_policy_and_env(ckpt, cfg, p, k)
+                metrics = evaluate_all_metrics(policy, env, NUM_EVAL_EPISODES)
+                metrics["model"] = model_key
+                metrics["label"] = cfg["label"]
+                metrics["k"] = k
+                metrics["p"] = p
+                metrics["frozen_fraction"] = (p * k) / (1.0 + p * k)
+                rows.append(metrics)
+                env.close()
+
+    out_dir = Path("evaluation_results")
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     df = pd.DataFrame(rows)
-    out_csv = Path("evaluation_results/detailed_metrics_k8.csv")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    out_csv = out_dir / "detailed_metrics_k5_10_15.csv"
     df.to_csv(out_csv, index=False)
     print(f"\nSaved all metrics to {out_csv}")
     print(df.to_string(index=False))
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
-    plot_specs = [
-        ("mean_reward", "Mean Episode Reward", axes[0, 0]),
-        ("drop_rate", "Package/Line Drop Rate (%)", axes[0, 1]),
-        ("mean_balance_error_rad", "Mean Beam Tilt |theta| (rad)", axes[1, 0]),
-        ("mean_recovery_steps", "Mean Recovery Time (Steps)", axes[1, 1]),
-    ]
-
-    for col, ylabel, ax in plot_specs:
-        for model_key, cfg in MODELS.items():
-            sub = df[df["model"] == model_key]
-            ax.plot(sub["p"], sub[col], marker="o", linewidth=2, label=cfg["label"])
-        ax.set_xlabel("Freeze Probability (p)")
-        ax.set_ylabel(ylabel)
-        ax.set_xticks(PROBABILITIES)
-        ax.grid(True, alpha=0.3)
-
-    axes[0, 0].legend(fontsize=8)
-    plt.suptitle(f"Multi-Metric Robustness Evaluation (k = {FREEZE_DURATION})", fontsize=13)
-    plt.tight_layout()
-    plt.savefig("evaluation_results/multi_metric_comparison_k8.png", dpi=300)
-    plt.show()
+    for col, ylabel, title, filename in METRIC_PLOTS:
+        plot_metric_1x3(df, col, ylabel, title, out_dir / filename)
+        print(f"Saved {out_dir / filename}")
 
 
 if __name__ == "__main__":

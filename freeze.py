@@ -204,27 +204,23 @@ class FreezeBalanceScenario(BalanceScenario):
         info_dict = super().info(agent)
 
         if agent is self.world.agents[0]:
-            # 1. Balance error: absolute tilt angle |theta_t| (in radians)
-            # In VMAS Balance, the rotatable support is self.line; the package is a sphere.
+            #balance error
             tilt_angle = torch.abs(self.line.state.rot.squeeze(-1))
             self.ep_tilt_sum += tilt_angle
             self.ep_steps += 1
 
-            # 2. Robot spacing: average pairwise horizontal distance |x_i - x_j|
-            xs = torch.stack([a.state.pos[:, 0] for a in self.world.agents], dim=1)  # (batch, N)
-            pairwise_dx = torch.abs(xs.unsqueeze(2) - xs.unsqueeze(1))  # (batch, N, N)
+            #robot spacing
+            xs = torch.stack([a.state.pos[:, 0] for a in self.world.agents], dim=1) 
+            pairwise_dx = torch.abs(xs.unsqueeze(2) - xs.unsqueeze(1))
             n = len(self.world.agents)
             mean_spacing = pairwise_dx.sum(dim=(1, 2)) / (n * (n - 1))
             self.ep_spacing_sum += mean_spacing
 
-            # 3. Recovery time:
-            # Count steps AFTER the freeze ends until the beam has remained
-            # stable for 5 consecutive steps. A brief crossing of the tilt
-            # threshold does not count as recovery.
+            #recovery time
             freeze_active = self.freeze_steps_remaining > 0
             just_ended = self.prev_freeze_active & (~freeze_active)
 
-            # A new freeze cancels any recovery measurement already in progress.
+            #cencel recovery measurement if new freeze occurs
             self.steps_since_freeze_end = torch.where(
                 freeze_active,
                 torch.full_like(self.steps_since_freeze_end, -1),
@@ -236,8 +232,7 @@ class FreezeBalanceScenario(BalanceScenario):
                 self.recovery_stable_steps,
             )
 
-            # Start the timer at zero on the step the freeze ends. Do not
-            # evaluate stability until the following environment step.
+            #start recovery measurements after freeze ends
             self.steps_since_freeze_end = torch.where(
                 just_ended,
                 torch.zeros_like(self.steps_since_freeze_end),
@@ -249,9 +244,7 @@ class FreezeBalanceScenario(BalanceScenario):
                 self.recovery_stable_steps,
             )
 
-            # Estimate angular speed from consecutive post-step tilt readings.
-            # This is evaluated once per environment step (in info(), agent 0).
-            # VMAS exposes the line angular velocity directly.
+            #angular speed
             ang_speed = torch.abs(self.line.state.ang_vel.squeeze(-1))
 
             waiting_recovery = (self.steps_since_freeze_end >= 0) & (~just_ended)
@@ -267,11 +260,8 @@ class FreezeBalanceScenario(BalanceScenario):
                 ),
             )
 
-            # Require 5 consecutive stable steps before recording recovery.
+            #require 5 consecutive stable steps
             recovered_now = waiting_recovery & (self.recovery_stable_steps >= 5)
-
-            # Timer value is the number of environment steps elapsed since
-            # the freeze ended. The first eligible post-freeze step is 1.
             self.steps_since_freeze_end = torch.where(
                 waiting_recovery,
                 self.steps_since_freeze_end + 1,
@@ -285,7 +275,6 @@ class FreezeBalanceScenario(BalanceScenario):
             )
             self.recovery_events_count += recovered_now.long()
 
-            # Close completed recovery events.
             self.steps_since_freeze_end = torch.where(
                 recovered_now,
                 torch.full_like(self.steps_since_freeze_end, -1),
@@ -304,7 +293,7 @@ class FreezeBalanceScenario(BalanceScenario):
             )
             self.ep_succeeded = self.ep_succeeded | package_reached_goal
 
-            # Check if package or beam touched the floor (y <= floor height / collision)
+            #check if package was dropped/hit the floor
             if hasattr(self, "floor"):
                 pkg_hit_floor = self.world.is_overlapping(self.package, self.floor)
                 line_hit_floor = self.world.is_overlapping(self.line, self.floor)
