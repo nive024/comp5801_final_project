@@ -2,8 +2,8 @@
 from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
-from evaluate import MODELS, FREEZE_DURATIONS, CONDITIONS, FREEZE_PROBABILITIES
-
+from evaluate import  FREEZE_DURATIONS, CONDITIONS, FREEZE_PROBABILITIES
+from evaluate_metrics import MODELS
 
 def get_mean_reward(policy_name, condition_name):
     folder = (
@@ -322,102 +322,7 @@ def plot_performance_degradation(models, freeze_durations, freeze_probabilities,
 
     print(f"Saved: {path}")
 
-def plot_average_recovery_time(
-    models,
-    freeze_durations,
-    freeze_probabilities,
-    graphs_folder
-):
-    """Graph 4: Compare average recovery time across models."""
 
-    fig, axes = plt.subplots(
-        1,
-        len(freeze_durations),
-        figsize=(19, 8),
-        sharey=True,
-        squeeze=False
-    )
-
-    axes = axes.flatten()
-
-    num_models = len(models)
-    bar_width = 0.8 / num_models
-
-    for ax, duration in zip(axes, freeze_durations):
-
-        x = range(len(freeze_probabilities))
-
-        for i, (policy_name, model_cfg) in enumerate(models.items()):
-
-            recovery_times = []
-
-            for probability in freeze_probabilities:
-
-                p_label = f"{probability:.2f}".replace(".", "")
-                condition_name = f"freeze_p{p_label}_k{duration}"
-
-                average_time, recovery_rate = get_recovery_metrics(
-                    policy_name,
-                    condition_name
-                )
-
-                recovery_times.append(average_time)
-
-                print(
-                    f"{policy_name} | p={probability:.2f}, "
-                    f"k={duration}: recovery time = {average_time}"
-                )
-
-            positions = [
-                value - 0.4 + bar_width / 2 + i * bar_width
-                for value in x
-            ]
-
-            ax.bar(
-                positions,
-                recovery_times,
-                width=bar_width,
-                label=model_cfg["label"]
-            )
-
-        ax.set_title(f"Freeze Duration k = {duration}")
-        ax.set_xlabel("Freeze Probability (p)")
-        ax.set_xticks(list(x))
-        ax.set_xticklabels(
-            [f"{p:.2f}" for p in freeze_probabilities]
-        )
-        ax.set_ylim(bottom=0)
-        ax.grid(axis="y", alpha=0.3)
-
-    axes[0].set_ylabel("Average Recovery Time (Simulation Steps)")
-
-    fig.suptitle(
-        "Average Team Recovery Time After Freeze Events",
-        fontsize=16,
-        y=0.97
-    )
-
-    handles, labels = axes[0].get_legend_handles_labels()
-
-    fig.legend(
-        handles,
-        labels,
-        loc="lower center",
-        ncol=2,
-        fontsize=10,
-        frameon=True,
-        bbox_to_anchor=(0.5, 0.02)
-    )
-
-    fig.tight_layout(rect=[0, 0.25, 1, 0.90])
-
-    path = graphs_folder / "average_recovery_time.png"
-
-    plt.savefig(path, dpi=300, bbox_inches="tight")
-    plt.show()
-    plt.close()
-
-    print(f"Saved: {path}")
 
 def plot_recovery_success_rate(
     models,
@@ -425,7 +330,20 @@ def plot_recovery_success_rate(
     freeze_probabilities,
     graphs_folder
 ):
-    """Graph 5: Compare recovery success rates across models."""
+    """Graph 5: Compare package retention rates across models."""
+
+    df = pd.read_csv(
+        Path("evaluation_results/detailed_metrics_k8.csv")
+    )
+
+    print("\nModels found in CSV:")
+    print(df["model"].unique())
+
+    print("\nModels expected:")
+    print(list(models.keys()))
+
+    print("\nFreeze probabilities found:")
+    print(df["p"].unique())
 
     fig, axes = plt.subplots(
         1,
@@ -448,22 +366,22 @@ def plot_recovery_success_rate(
 
             recovery_rates = []
 
+            model_df = df[df["model"] == policy_name]
+
             for probability in freeze_probabilities:
 
-                p_label = f"{probability:.2f}".replace(".", "")
-                condition_name = f"freeze_p{p_label}_k{duration}"
+                model_data = model_df[
+                    model_df["p"].round(2) == round(probability, 2)
+                ]
 
-                average_time, recovery_rate = get_recovery_metrics(
-                    policy_name,
-                    condition_name
-                )
+                if model_data.empty:
+                    print(f"WARNING: No data for {policy_name}, p={probability}")
+                    recovery_rate = 0
+                else:
+                    drop_rate = model_data["drop_rate"].mean()
+                    recovery_rate = 100 - drop_rate
 
                 recovery_rates.append(recovery_rate)
-
-                print(
-                    f"{policy_name} | p={probability:.2f}, "
-                    f"k={duration}: recovery rate = {recovery_rate}"
-                )
 
             positions = [
                 value - 0.4 + bar_width / 2 + i * bar_width
@@ -480,16 +398,14 @@ def plot_recovery_success_rate(
         ax.set_title(f"Freeze Duration k = {duration}")
         ax.set_xlabel("Freeze Probability (p)")
         ax.set_xticks(list(x))
-        ax.set_xticklabels(
-            [f"{p:.2f}" for p in freeze_probabilities]
-        )
-        ax.set_ylim(0, 100)
+        ax.set_xticklabels([f"{p:.2f}" for p in freeze_probabilities])
+        ax.set_ylim(0, 105)
         ax.grid(axis="y", alpha=0.3)
 
-    axes[0].set_ylabel("Recovery Success Rate (%)")
+    axes[0].set_ylabel("Package Retention Rate (%)")
 
     fig.suptitle(
-        "Team Recovery Success Rate After Freeze Events",
+        "Package Retention Rate vs. Freeze Probability",
         fontsize=16,
         y=0.97
     )
@@ -501,12 +417,15 @@ def plot_recovery_success_rate(
         labels,
         loc="lower center",
         ncol=2,
-        fontsize=10,
+        fontsize=9,
         frameon=True,
         bbox_to_anchor=(0.5, 0.02)
     )
 
     fig.tight_layout(rect=[0, 0.25, 1, 0.90])
+
+    graphs_folder = Path(graphs_folder)
+    graphs_folder.mkdir(parents=True, exist_ok=True)
 
     path = graphs_folder / "recovery_success_rate.png"
 
@@ -514,7 +433,7 @@ def plot_recovery_success_rate(
     plt.show()
     plt.close()
 
-    print(f"Saved: {path}")
+    print(f"\nSaved: {path}")
 
 def plot_results(conditions, models, freeze_durations, freeze_probabilities):
     """Generate all evaluation graphs."""
@@ -542,12 +461,12 @@ def plot_results(conditions, models, freeze_durations, freeze_probabilities):
     # )
 
 
-    plot_average_recovery_time(
-        MODELS,
-        FREEZE_DURATIONS,
-        FREEZE_PROBABILITIES,
-        graphs_folder
-    )
+    # plot_average_recovery_time(
+    #     MODELS,
+    #     FREEZE_DURATIONS,
+    #     FREEZE_PROBABILITIES,
+    #     graphs_folder
+    # )
 
     plot_recovery_success_rate(
         MODELS,
