@@ -27,6 +27,7 @@ class FreezeBalanceScenario(BalanceScenario):
     def make_world(self, batch_dim, device, **kwargs):
         world = super().make_world(batch_dim, device, **kwargs)
 
+        #initialize frozen agent and freeze steps remaining for each environment in the batch
         self.frozen_agent = torch.full(
             (batch_dim,),
             -1,
@@ -128,8 +129,10 @@ class FreezeBalanceScenario(BalanceScenario):
         if agent is self.world.agents[0]:
             self.last_frozen_action_norm.fill_(float("nan"))
 
+            #check if any freeze can occur in this step (only if no agent is currently frozen)
             available = self.freeze_steps_remaining == 0
 
+            #random value to see if an agent should be frozen based on the freeze probability
             random_values = torch.rand(
                 self.world.batch_dim,
                 device=self.world.device,
@@ -144,6 +147,7 @@ class FreezeBalanceScenario(BalanceScenario):
                 device=self.world.device,
             )
 
+            #select frozen agent and set freeze duration for each environment in the batch
             self.frozen_agent = torch.where(
                 new_events,
                 selected_agents,
@@ -161,11 +165,13 @@ class FreezeBalanceScenario(BalanceScenario):
 
         agent_index = self.world.agents.index(agent)
 
+        # Determine which environments in the batch have this agent frozen
         freeze_mask = (
             (self.frozen_agent == agent_index)
             & (self.freeze_steps_remaining > 0)
         )
 
+        # If the agent is frozen, override its action to zero and track the norm of the frozen action
         if agent.action.u is not None:
             overridden_action = torch.where(
                 freeze_mask.unsqueeze(-1),
@@ -183,12 +189,13 @@ class FreezeBalanceScenario(BalanceScenario):
 
             agent.action.u = overridden_action
 
+        # If this agent is the last agent in the list, decrement the freeze steps remaining for all environments in the batch
         if agent is self.world.agents[-1]:
             self.freeze_steps_remaining = torch.clamp(
                 self.freeze_steps_remaining - 1,
                 min=0,
             )
-
+            #check if freeze has ended, if so reset frozen agent to -1
             ended = self.freeze_steps_remaining == 0
 
             self.frozen_agent = torch.where(
