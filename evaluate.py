@@ -20,12 +20,12 @@ MODELS = {
     #     "use_teammate_obs": False,
     #     "oracle_freeze_flag": False,
     # },
-    "new_freeze": {
-        "folder": Path("evaluation_results/freeze"),
-        "label": "Freeze-Trained (No Teammate Obs)",
-        "use_teammate_obs": False,
-        "oracle_freeze_flag": False,
-    }
+    # "freeze": {
+    #     "folder": Path("evaluation_results/freeze"),
+    #     "label": "Freeze-Trained (No Teammate Obs)",
+    #     "use_teammate_obs": False,
+    #     "oracle_freeze_flag": False,
+    # },
     # "baseline_teammate_obs": {
     #     "folder": Path("evaluation_results/baseline_teammate_obs"),
     #     "label": "Clean + Anonymous Teammate Obs",
@@ -38,13 +38,23 @@ MODELS = {
     #     "use_teammate_obs": True,
     #     "oracle_freeze_flag": False,
     # },
-    # "freeze_oracle_obs": {
-    #     "folder": Path("evaluation_results/freeze_oracle_obs"),
-    #     "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
-    #     "use_teammate_obs": True,
-    #     "oracle_freeze_flag": True,
-    # },
+    "freeze_oracle_obs": {
+        "folder": Path("evaluation_results/freeze_oracle_obs"),
+        "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
+        "use_teammate_obs": True,
+        "oracle_freeze_flag": True,
+    },
 }
+
+# The six oracle models that were trained
+ORACLE_TRAINING_COMBINATIONS = [
+    (0.20, 5),
+    (0.20, 10),
+    (0.20, 15),
+    (0.30, 5),
+    (0.30, 10),
+    (0.30, 15),
+]
 
 
 # Evaluation conditions
@@ -69,15 +79,37 @@ for probability in FREEZE_PROBABILITIES:
         }
 
 
-def find_checkpoint(base_folder: Path) -> Path:
-    matches = sorted(base_folder.rglob("checkpoint_120000.pt"))
+# def find_checkpoint(base_folder: Path) -> Path:
+#     matches = sorted(base_folder.rglob("checkpoint_2400000.pt"))
+
+#     if not matches:
+#         raise FileNotFoundError(
+#             f"No checkpoint_120000.pt found under {base_folder}"
+#         )
+
+#     return matches[-1]
+
+def find_checkpoint(base_folder: Path, p: float, k: int) -> Path:
+
+    combination_folder = (
+        base_folder / f"p_{p:.2f}_k_{k}"
+    )
+
+    matches = sorted(
+        combination_folder.rglob("checkpoint_2400000.pt")
+    )
 
     if not matches:
         raise FileNotFoundError(
-            f"No checkpoint_120000.pt found under {base_folder}"
+            f"No checkpoint_2400000.pt found under {combination_folder}"
         )
 
-    return matches[-1]
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"Multiple checkpoints found under {combination_folder}: {matches}"
+        )
+
+    return matches[0]
 
 
 def create_task(
@@ -150,7 +182,7 @@ def evaluate_checkpoint(
     config.on_policy_n_envs_per_worker = 10
     config.on_policy_minibatch_size = 400
     config.on_policy_n_minibatch_iters = 10
-    config.max_n_iters = 20
+    config.max_n_iters = 400
 
     config.evaluation = True
     config.evaluation_episodes = 1000
@@ -189,25 +221,60 @@ def evaluate_checkpoint(
 
 
 def main():
-    resolved_checkpoints = {
-        name: find_checkpoint(cfg["folder"])
-        for name, cfg in MODELS.items()
-    }
+    # resolved_checkpoints = {
+    #     name: find_checkpoint(cfg["folder"])
+    #     for name, cfg in MODELS.items()
+    # }
 
-    # Evaluate every model under every freeze condition
-    for policy_name, checkpoint in resolved_checkpoints.items():
+
+    oracle_cfg = MODELS["freeze_oracle_obs"]
+
+    # Evaluate each of the six separately trained oracle models
+    for train_p, train_k in ORACLE_TRAINING_COMBINATIONS:
+
+        checkpoint = find_checkpoint(
+            oracle_cfg["folder"],
+            train_p,
+            train_k,
+        )
+
+        # Unique name so evaluation results do not overwrite each other
+        policy_name = (
+            f"freeze_oracle_obs_trained_p_{train_p:.2f}_k_{train_k}"
+        )
+
+        print("\n" + "=" * 60)
+        print(f"Oracle model: trained with p={train_p}, k={train_k}")
+        print(f"Checkpoint: {checkpoint}")
+        print("=" * 60)
+
+        # Evaluate this trained model under every evaluation condition
         for condition_name, condition_values in CONDITIONS.items():
 
             evaluate_checkpoint(
                 checkpoint=checkpoint,
                 policy_name=policy_name,
-                model_cfg=MODELS[policy_name],
+                model_cfg=oracle_cfg,
                 freeze_probability=condition_values["probability"],
                 freeze_duration=condition_values["duration"],
                 condition_name=condition_name,
             )
 
-    # Plot after all evaluations are complete
+    # Evaluate every model under every freeze condition
+    # for policy_name, checkpoint in resolved_checkpoints.items():
+    #     for condition_name, condition_values in CONDITIONS.items():
+
+    #         evaluate_checkpoint(
+    #             checkpoint=checkpoint,
+    #             policy_name=policy_name,
+    #             model_cfg=MODELS[policy_name],
+    #             freeze_probability=condition_values["probability"],
+    #             freeze_duration=condition_values["duration"],
+    #             condition_name=condition_name,
+    #         )
+
+
+    #Plot after all evaluations are complete
     #plot_results()
 
 

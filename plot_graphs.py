@@ -1,6 +1,7 @@
 
 from pathlib import Path
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from evaluate import  FREEZE_DURATIONS, CONDITIONS, FREEZE_PROBABILITIES
 from evaluate_metrics import MODELS
@@ -333,7 +334,7 @@ def plot_recovery_success_rate(
     """Graph 5: Compare package retention rates across models."""
 
     df = pd.read_csv(
-        Path("evaluation_results/detailed_metrics_k8.csv")
+        Path("evaluation_results/detailed_metrics.csv")
     )
 
     print("\nModels found in CSV:")
@@ -435,6 +436,135 @@ def plot_recovery_success_rate(
 
     print(f"\nSaved: {path}")
 
+
+
+def plot_multi_metric_by_k(graphs_folder):
+    import numpy as np
+
+    metrics = {
+        "mean_reward": "Mean Episode Reward",
+        "drop_rate": "Package/Line Drop Rate (%)",
+        "mean_balance_error_rad": "Mean Beam Tilt |theta| (rad)",
+        "mean_recovery_steps": "Mean Recovery Time (Steps)"
+    }
+
+    original_file = Path("evaluation_results/detailed_metrics.csv")
+    oracle_folder = Path("evaluation_results/oracle_csvs")
+
+    if not original_file.exists():
+        print(f"Missing file: {original_file}")
+        return
+
+    original = pd.read_csv(original_file)
+
+    # Average duplicate original results
+    original = (
+        original.groupby(["model", "label", "p"], as_index=False)
+        .mean(numeric_only=True)
+    )
+
+    training_probabilities = [0.20, 0.30]
+    freeze_durations = [5, 10, 15]
+
+    # Create one figure per metric
+    for metric, metric_title in metrics.items():
+
+        fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+        for ax, k in zip(axes, freeze_durations):
+
+            # Plot the original five models
+            for model, model_data in original.groupby("model"):
+
+                model_data = model_data.sort_values("p")
+                label = model_data["label"].iloc[0]
+
+                ax.plot(
+                    model_data["p"],
+                    model_data[metric],
+                    marker="o",
+                    linewidth=1.8,
+                    label=label
+                )
+
+            # Load oracle results for this training duration
+            oracle_rows = []
+
+            for train_p in training_probabilities:
+
+                file_path = (
+                    oracle_folder /
+                    f"oracle_metrics_p_{train_p:.2f}_k_{k}.csv"
+                )
+
+                if not file_path.exists():
+                    print(f"Missing oracle file: {file_path}")
+                    continue
+
+                df = pd.read_csv(file_path)
+
+                # Keep only matched training/evaluation conditions
+                matched = df[
+                    np.isclose(df["p"], df["training_p"]) &
+                    (df["k"] == df["training_k"])
+                ]
+
+                oracle_rows.append(matched)
+
+            # Plot oracle matched-condition results
+            if oracle_rows:
+                oracle = pd.concat(oracle_rows, ignore_index=True)
+
+                oracle = (
+                    oracle.groupby("p", as_index=False)
+                    .mean(numeric_only=True)
+                    .sort_values("p")
+                )
+
+                ax.plot(
+                    oracle["p"],
+                    oracle[metric],
+                    marker="D",
+                    linestyle="--",
+                    linewidth=2.5,
+                    markersize=7,
+                    label=f"Oracle Matched Conditions (k={k})"
+                )
+
+            ax.set_title(f"Freeze Duration k = {k}")
+            ax.set_xlabel("Freeze Probability (p)")
+            ax.set_ylabel(metric_title)
+            ax.set_xticks([0.00, 0.05, 0.10, 0.20, 0.30])
+            ax.grid(True, alpha=0.3)
+
+        # Shared legend across all three graphs
+        handles, labels = axes[0].get_legend_handles_labels()
+
+        fig.legend(
+            handles,
+            labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 1.12),
+            ncol=3,
+            fontsize=9
+        )
+
+        fig.suptitle(
+            metric_title,
+            fontsize=15,
+            y=1.22
+        )
+
+        plt.tight_layout(rect=[0, 0, 1, 0.88])
+
+        output_path = graphs_folder / f"{metric}_comparison_by_k.png"
+
+        plt.savefig(output_path, dpi=300, bbox_inches="tight")
+        plt.close()
+
+        print(f"Saved: {output_path}")
+
+
 def plot_results(conditions, models, freeze_durations, freeze_probabilities):
     """Generate all evaluation graphs."""
 
@@ -468,15 +598,19 @@ def plot_results(conditions, models, freeze_durations, freeze_probabilities):
     #     graphs_folder
     # )
 
-    plot_recovery_success_rate(
-        MODELS,
-        FREEZE_DURATIONS,
-        FREEZE_PROBABILITIES,
+    # plot_recovery_success_rate(
+    #     MODELS,
+    #     FREEZE_DURATIONS,
+    #     FREEZE_PROBABILITIES,
+    #     graphs_folder
+    # )
+
+    plot_multi_metric_by_k(
         graphs_folder
     )
 
 def main():
     plot_results(CONDITIONS, MODELS, FREEZE_DURATIONS, FREEZE_PROBABILITIES)
-
+    
 if __name__ == "__main__":
     main()

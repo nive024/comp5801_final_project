@@ -12,31 +12,31 @@ from freeze import FreezeBalanceTask
 
 
 MODELS = {
-    "baseline_v2": {
+    "baseline": {
         "folder": Path("evaluation_results/baseline"),
         "label": "Baseline (Clean, No Teammate Obs)",
         "use_teammate_obs": False,
         "oracle_freeze_flag": False,
     },
-    "freeze_k8": {
+    "freeze": {
         "folder": Path("evaluation_results/freeze"),
         "label": "Freeze-Trained (No Teammate Obs)",
         "use_teammate_obs": False,
         "oracle_freeze_flag": False,
     },
-    "baseline_teammate_obs_v2": {
+    "baseline_teammate_obs": {
         "folder": Path("evaluation_results/baseline_teammate_obs"),
         "label": "Clean + Anonymous Teammate Obs",
         "use_teammate_obs": True,
         "oracle_freeze_flag": False,
     },
-    "freeze_teammate_obs_k8": {
+    "freeze_teammate_obs": {
         "folder": Path("evaluation_results/freeze_teammate_obs"),
         "label": "Freeze-Trained + Anonymous Teammate Obs (Stage 4)",
         "use_teammate_obs": True,
         "oracle_freeze_flag": False,
     },
-    "freeze_oracle_obs_k8": {
+    "freeze_oracle_obs": {
         "folder": Path("evaluation_results/freeze_oracle_obs"),
         "label": "Freeze-Trained + Oracle Flag (Upper Bound)",
         "use_teammate_obs": True,
@@ -44,10 +44,30 @@ MODELS = {
     },
 }
 
+
+
+ORACLE_TRAINING_COMBINATIONS = [
+    (0.20, 5),
+    (0.20, 10),
+    (0.20, 15),
+    (0.30, 5),
+    (0.30, 10),
+    (0.30, 15),
+]
+
+
 PROBABILITIES = [0.00, 0.05, 0.10, 0.20, 0.30]
 FREEZE_DURATIONS = [5, 10, 15]
+
 NUM_EVAL_EPISODES = 1000
 BATCH_ENVS = 100
+
+# # One no-freeze condition, followed by all 12 freeze conditions.
+# EVAL_CONDITIONS = [(0.00, 0)] + [
+#     (p, k)
+#     for p in PROBABILITIES
+#     for k in FREEZE_DURATIONS
+# ]
 
 METRIC_PLOTS = [
     ("success_rate", "Success Rate (%)", "Success Rate Comparison", "success_rate_comparison_k5_10_15.png"),
@@ -64,6 +84,23 @@ def find_checkpoint(base_folder: Path) -> Path:
     if not matches:
         raise FileNotFoundError(f"No checkpoint_2400000.pt found under {base_folder}")
     return matches[-1]
+
+# def find_checkpoint(base_folder: Path, train_p: float, train_k: int) -> Path:
+#     training_folder = base_folder / f"p_{train_p:.2f}_k_{train_k}"
+
+#     matches = sorted(training_folder.rglob("checkpoint_2400000.pt"))
+
+#     if not matches:
+#         raise FileNotFoundError(
+#             f"No checkpoint_2400000.pt found under {training_folder}"
+#         )
+
+#     if len(matches) > 1:
+#         raise RuntimeError(
+#             f"Found multiple checkpoints under {training_folder}: {matches}"
+#         )
+
+#     return matches[0]
 
 
 def load_policy_and_env(
@@ -286,9 +323,133 @@ def main():
     print(f"\nSaved all metrics to {out_csv}")
     print(df.to_string(index=False))
 
-    for col, ylabel, title, filename in METRIC_PLOTS:
-        plot_metric_1x3(df, col, ylabel, title, out_dir / filename)
-        print(f"Saved {out_dir / filename}")
+    # df = pd.DataFrame(rows)
+
+    # output_file = (
+    #     Path("evaluation_results")
+    #     / "evaluation"
+    #     / f"oracle_metrics_p_{train_p:.2f}_k_{train_k}.csv"
+    # )
+
+    # df.to_csv(output_file, index=False)
+
+    # for col, ylabel, title, filename in METRIC_PLOTS:
+    #     plot_metric_1x3(df, col, ylabel, title, out_dir / filename)
+    #     print(f"Saved {out_dir / filename}")
+
+    
+
+    # out_dir = Path("evaluation_results")
+    # csv_dir = out_dir / "oracle_csvs"
+
+    # out_dir.mkdir(parents=True, exist_ok=True)
+    # csv_dir.mkdir(parents=True, exist_ok=True)
+
+    # for model_key, cfg in MODELS.items():
+
+    #     for train_p, train_k in ORACLE_TRAINING_COMBINATIONS:
+
+    #         print("\n" + "=" * 70)
+    #         print(
+    #             f"Training model: {model_key} | "
+    #             f"training p={train_p:.2f}, k={train_k}"
+    #         )
+    #         print("=" * 70)
+
+    #         ckpt = find_checkpoint(
+    #             cfg["folder"],
+    #             train_p,
+    #             train_k
+    #         )
+
+    #         print(f"Loading checkpoint: {ckpt}")
+
+    #         rows = []
+
+    #         for eval_p, eval_k in EVAL_CONDITIONS:
+
+    #             condition_name = (
+    #                 "no_freezes"
+    #                 if eval_p == 0
+    #                 else f"freeze_p{int(eval_p * 100):03d}_k{eval_k}"
+    #             )
+
+    #             print(
+    #                 f"Evaluating training p={train_p:.2f}, "
+    #                 f"k={train_k} under {condition_name}..."
+    #             )
+
+    #             policy, env = load_policy_and_env(
+    #                 ckpt,
+    #                 cfg,
+    #                 eval_p,
+    #                 eval_k
+    #             )
+
+    #             metrics = evaluate_all_metrics(
+    #                 policy,
+    #                 env,
+    #                 NUM_EVAL_EPISODES
+    #             )
+
+    #             # Model information
+    #             metrics["model"] = model_key
+    #             metrics["label"] = cfg["label"]
+
+    #             # Training conditions
+    #             metrics["training_p"] = train_p
+    #             metrics["training_k"] = train_k
+
+    #             # Evaluation conditions
+    #             metrics["p"] = eval_p
+    #             metrics["k"] = eval_k
+
+    #             metrics["frozen_fraction"] = (
+    #                 (eval_p * eval_k) / (1.0 + eval_p * eval_k)
+    #                 if eval_p > 0
+    #                 else 0.0
+    #             )
+
+    #             rows.append(metrics)
+
+    #             env.close()
+
+    #         # Save one CSV for this training combination
+    #         df = pd.DataFrame(rows)
+
+    #         output_file = (
+    #             csv_dir
+    #             / f"oracle_metrics_p_{train_p:.2f}_k_{train_k}.csv"
+    #         )
+
+    #         df.to_csv(output_file, index=False)
+
+    #         print(f"\nSaved metrics to: {output_file}")
+    #         print(df.to_string(index=False))
+
+    #         # Generate plots for this training combination
+    #         plot_dir = out_dir / "oracle_plots" / (
+    #             f"training_p_{train_p:.2f}_k_{train_k}"
+    #         )
+    #         plot_dir.mkdir(parents=True, exist_ok=True)
+
+    #         for col, ylabel, title, filename in METRIC_PLOTS:
+
+    #             plot_filename = (
+    #                 f"p_{train_p:.2f}_k_{train_k}_{filename}"
+    #             )
+
+    #             plot_metric_1x3(
+    #                 df,
+    #                 col,
+    #                 ylabel,
+    #                 title,
+    #                 plot_dir / plot_filename
+    #             )
+
+    #             print(f"Saved plot: {plot_dir / plot_filename}")
+
+    # print("\nAll oracle evaluations completed.")
 
 
 if __name__ == "__main__":
