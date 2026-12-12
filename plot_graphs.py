@@ -447,6 +447,11 @@ def plot_multi_metric_by_k(graphs_folder):
         "mean_balance_error_rad": "Mean Beam Tilt |theta| (rad)",
         "mean_recovery_steps": "Mean Recovery Time (Steps)"
     }
+    oracle_styles = {
+    5:  {"color": "brown", "marker": "s"},
+    10: {"color": "deeppink", "marker": "^"},
+    15: {"color": "grey", "marker": "D"}
+}
 
     original_file = Path("evaluation_results/detailed_metrics.csv")
     oracle_folder = Path("evaluation_results/oracle_csvs")
@@ -487,10 +492,11 @@ def plot_multi_metric_by_k(graphs_folder):
                     label=label
                 )
 
-            # Load oracle results for this training duration
+        
+            # Load oracle models trained with the same k as this subplot
             oracle_rows = []
 
-            for train_p in training_probabilities:
+            for train_p in [0.20, 0.30]:
 
                 file_path = (
                     oracle_folder /
@@ -503,59 +509,66 @@ def plot_multi_metric_by_k(graphs_folder):
 
                 df = pd.read_csv(file_path)
 
-                # Keep only matched training/evaluation conditions
+                # Match BOTH the training and evaluation conditions
                 matched = df[
-                    np.isclose(df["p"], df["training_p"]) &
-                    (df["k"] == df["training_k"])
+                    np.isclose(df["training_p"], train_p) &
+                    (df["training_k"] == k) &
+                    np.isclose(df["p"], train_p) &
+                    (df["k"] == k)
                 ]
 
                 oracle_rows.append(matched)
 
-            # Plot oracle matched-condition results
-            if oracle_rows:
-                oracle = pd.concat(oracle_rows, ignore_index=True)
+                if oracle_rows:
+                    oracle = pd.concat(oracle_rows, ignore_index=True)
+                    oracle = oracle.sort_values("p")
 
-                oracle = (
-                    oracle.groupby("p", as_index=False)
-                    .mean(numeric_only=True)
-                    .sort_values("p")
-                )
+                    style = oracle_styles[k]
 
-                ax.plot(
-                    oracle["p"],
-                    oracle[metric],
-                    marker="D",
-                    linestyle="--",
-                    linewidth=2.5,
-                    markersize=7,
-                    label=f"Oracle Matched Conditions (k={k})"
-                )
-
+                    ax.plot(
+                        oracle["p"],
+                        oracle[metric],
+                        color=style["color"],
+                        marker=style["marker"],
+                        linestyle="--",
+                        linewidth=2.5,
+                        markersize=8,
+                        label=f"Oracle (Trained and Tested at k={k})"
+                    )
+            #print(f"Plotted oracle results for k={k}, {len(oracle)} rows")
             ax.set_title(f"Freeze Duration k = {k}")
             ax.set_xlabel("Freeze Probability (p)")
             ax.set_ylabel(metric_title)
             ax.set_xticks([0.00, 0.05, 0.10, 0.20, 0.30])
             ax.grid(True, alpha=0.3)
 
-        # Shared legend across all three graphs
-        handles, labels = axes[0].get_legend_handles_labels()
+        # Collect legend entries from all three subplots
+        handles = []
+        labels = []
 
+        for ax in axes:
+            ax_handles, ax_labels = ax.get_legend_handles_labels()
+
+            for handle, label in zip(ax_handles, ax_labels):
+                if label not in labels:
+                    handles.append(handle)
+                    labels.append(label)
+
+        # Shared legend at the bottom
         fig.legend(
             handles,
             labels,
-            loc="upper center",
-            bbox_to_anchor=(0.5, 1.12),
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.12),
             ncol=3,
             fontsize=9
         )
 
-        fig.suptitle(
-            metric_title,
-            fontsize=15,
-            y=1.22
-        )
+        fig.suptitle(metric_title, fontsize=15, y=1.05)
 
-        plt.tight_layout(rect=[0, 0, 1, 0.88])
+        plt.tight_layout(rect=[0, 0.12, 1, 0.95])
+
+       
 
         output_path = graphs_folder / f"{metric}_comparison_by_k.png"
 
@@ -571,39 +584,32 @@ def plot_results(conditions, models, freeze_durations, freeze_probabilities):
     graphs_folder = Path("evaluation_results") / "graphs"
     graphs_folder.mkdir(parents=True, exist_ok=True)
 
-    # plot_no_freeze_comparison(
-    #     models,
-    #     graphs_folder
-    # )
+    plot_no_freeze_comparison(
+        models,
+        graphs_folder
+    )
 
-    # plot_freeze_probability_comparison(
-    #     models,
-    #     freeze_durations,
-    #     freeze_probabilities,
-    #     graphs_folder
-    # )
+    plot_freeze_probability_comparison(
+        models,
+        freeze_durations,
+        freeze_probabilities,
+        graphs_folder
+    )
 
-    # plot_performance_degradation(
-    #     models,
-    #     freeze_durations,
-    #     freeze_probabilities,
-    #     graphs_folder
-    # )
+    plot_performance_degradation(
+        models,
+        freeze_durations,
+        freeze_probabilities,
+        graphs_folder
+    )
 
 
-    # plot_average_recovery_time(
-    #     MODELS,
-    #     FREEZE_DURATIONS,
-    #     FREEZE_PROBABILITIES,
-    #     graphs_folder
-    # )
-
-    # plot_recovery_success_rate(
-    #     MODELS,
-    #     FREEZE_DURATIONS,
-    #     FREEZE_PROBABILITIES,
-    #     graphs_folder
-    # )
+    plot_recovery_success_rate(
+        MODELS,
+        FREEZE_DURATIONS,
+        FREEZE_PROBABILITIES,
+        graphs_folder
+    )
 
     plot_multi_metric_by_k(
         graphs_folder
